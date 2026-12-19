@@ -1,0 +1,1457 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("MIGRATION_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// =========================================================
+// 1. ORGANIZATIONS & MULTI-TENANCY
+// =========================================================
+
+model Organization {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  slug            String   @unique
+  logoUrl         String?
+  primaryColor    String?  @default("#1D4ED8")
+  secondaryColor  String?  @default("#0B1B5C")
+  customDomain    String?  @unique
+  contactEmail    String?
+  contactPhone    String?
+  address         String?
+  plan            String   @default("Enterprise")
+  maxSeats        Int      @default(100)
+  usedSeats       Int      @default(0)
+  isActive        Boolean  @default(true)
+  settingsJson    Json?
+  // The code an administrator gives a learner to join this organization from the phone app. Never in the public directory.
+  joinCode        String?  @unique @map("join_code")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  departments     Department[]
+  memberships     OrganizationMembership[]
+  courses         Course[]
+  enrollments     Enrollment[]
+  certificates    Certificate[]
+  fileAssets      FileAsset[]
+  metaIntegration MetaIntegration?
+  auditLogs       AuditLog[]
+  jobRoles        JobRole[]
+  mediaAssets     MediaAsset[]
+  communityPosts  CommunityPost[]
+
+  @@map("tenants")
+}
+
+model Department {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String @db.Uuid
+  name            String
+  code            String?
+  description     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships     OrganizationMembership[]
+  jobRoles          JobRole[]
+  moduleAssignments RoleModuleAssignment[]
+
+  @@unique([organizationId, name])
+  @@map("departments")
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  DEACTIVATED
+}
+
+model OrganizationMembership {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String @db.Uuid
+  userId          String @db.Uuid
+  departmentId    String? @db.Uuid
+  role            String           @default("learner") // org_admin, hr_manager, trainer, learner
+  employeeId      String?
+  title           String?
+  status          MembershipStatus @default(ACTIVE)
+  joinedAt        DateTime         @default(now())
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department      Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, role])
+  @@map("organization_memberships")
+}
+
+// =========================================================
+// 2. USERS, ROLES, PERMISSIONS & AUTH
+// =========================================================
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+  DEACTIVATED
+}
+
+model User {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String           @unique
+  passwordHash    String
+  fullName        String
+  phone           String?          @default("")
+  avatarUrl       String?
+  dateOfBirth     String?          @default("")
+  gender          String?          @default("")
+  location        String?          @default("")
+  bio             String?          @db.Text
+  educationJson   Json?
+  skillsJson      Json?
+  interestsJson   Json?
+  socialLinksJson Json?
+  status          UserStatus       @default(ACTIVE)
+  isSuperAdmin    Boolean          @default(false)
+  emailVerified   Boolean          @default(false)
+  mustChangePassword Boolean       @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  accountSetting  AccountSetting?
+  memberships     OrganizationMembership[]
+  userRoles       UserRole[]
+  sessions        Session[]
+  refreshTokens   RefreshToken[]
+  enrollments     Enrollment[]
+  lessonProgress  LessonProgress[]
+  lessonRecords   LearnerLessonRecord[]
+  playbackSession LessonPlaybackSession?
+  playbackAudit   LessonPlaybackAuditLog[]
+  attempts        AssessmentAttempt[]
+  submissions     AssignmentSubmission[]
+  certificates    Certificate[]
+  notifications   UserNotificationState[]
+  notificationPrefs NotificationPreference[]
+  sentMessages    Message[]
+  conversations   ConversationParticipant[]
+  fileAssets      FileAsset[]
+  instructorCourses Course[]       @relation("InstructorCourses")
+  auditLogs       AuditLog[]
+  jobRoles          UserJobRole[]
+  segmentProgress   SegmentProgress[]
+  quizAttempts      QuizAttempt[]
+  playbackSessions  PlaybackSession[]
+  records           UserRecord[]
+
+  @@map("users")
+}
+
+model AccountSetting {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String   @unique @db.Uuid
+  language            String   @default("en")
+  timezone            String   @default("Asia/Dhaka")
+  theme               String   @default("light") // light, dark, system
+  showProfile         Boolean  @default(true)
+  marketingEmails     Boolean  @default(false)
+  twoFactorEnabled    Boolean  @default(false)
+  emailNotifications  Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("account_settings")
+}
+
+model Role {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String           @unique // platform_admin, org_admin, hr_manager, trainer, learner
+  label           String
+  description     String?
+  isSystem        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  action          String           // create, read, update, delete, publish, assign, approve, grade, report
+  resource        String           // courses, users, orgs, assessments, certificates, settings, reports
+  description     String?
+  createdAt       DateTime         @default(now())
+
+  rolePermissions RolePermission[]
+
+  @@unique([action, resource])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roleId          String @db.Uuid
+  permissionId    String @db.Uuid
+
+  role            Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission      Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String @db.Uuid
+  roleId          String @db.Uuid
+  organizationId  String?
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role            Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId, organizationId])
+  @@map("user_roles")
+}
+
+model Session {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String @db.Uuid
+  role            String
+  ipAddress       String   @default("")
+  userAgent       String   @default("")
+  expiresAt       DateTime
+  isRevoked       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRevoked])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash       String   @unique
+  userId          String @db.Uuid
+  familyId        String   // For token rotation & reuse detection
+  isRevoked       Boolean  @default(false)
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, familyId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash       String   @unique
+  email           String
+  expiresAt       DateTime
+  isUsed          Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  @@index([email])
+  @@map("password_reset_tokens")
+}
+
+// =========================================================
+// 3. COURSES, MODULES, LESSONS & MATERIALS
+// =========================================================
+
+enum CourseLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model CourseCategory {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  icon        String?
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  courses     Course[]
+
+  @@map("course_categories")
+}
+
+model Course {
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId      String? @db.Uuid
+  categoryId          String? @db.Uuid
+  title               String
+  subtitle            String?        @default("")
+  slug                String         @unique
+  summary             String?        @db.Text
+  about               String?        @db.Text
+  level               CourseLevel    @default(BEGINNER)
+  durationLabel       String         @default("6 Hours")
+  hours               Float          @default(6.0)
+  rating              Float          @default(4.8)
+  reviewsCount        Int            @default(0)
+  enrolledLearners    Int            @default(0)
+  instructorId        String? @db.Uuid
+  instructorName      String?        @map("instructor_name") @db.VarChar(191) // as the website names them
+  coverArt            String         @default("webdev")
+  thumbnailFileId     String?
+  imageUrl            String?
+  promoVideoUrl       String?
+  status              CourseStatus   @default(DRAFT)
+  isPublic            Boolean        @default(true)
+  isRecommended       Boolean        @default(false)
+  requirementsJson    Json?          // Array of requirement strings
+  learnObjectivesJson Json?          // Array of learning points
+  passingScore        Int            @default(70)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  organization        Organization?  @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  category            CourseCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  instructor          User?          @relation("InstructorCourses", fields: [instructorId], references: [id], onDelete: SetNull)
+  modules             CourseModule[]
+  enrollments         Enrollment[]
+  assessments         Assessment[]
+  certificates        Certificate[]
+  materials           LearningMaterial[]
+  catalogVisibility   String         @default("org_wide") @map("catalog_visibility") @db.VarChar(30) // org_wide | assigned_only
+  version             Int            @default(1)
+  draftVersion        Int?           @map("draft_version") // set while a published course has unpublished edits
+  validityMonths      Int?           @map("validity_months") // certificates expire and need recertification after this
+  externalRef         String?        @unique @map("external_ref") // id of the course on the website
+  webListed           Boolean        @default(false) @map("web_listed") // the website offers it now, so the phone app lists it
+  roleAssignments     RoleModuleAssignment[]
+
+  @@index([organizationId, status])
+  @@index([categoryId])
+  @@index([instructorId])
+  @@map("courses")
+}
+
+model CourseModule {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId        String @db.Uuid
+  title           String
+  subtitle        String?            @default("")
+  moduleNumber    Int
+  level           String?            @default("Beginner")
+  estimatedHours  Float              @default(2.0)
+  targetDate      String?
+  proTip          String?            @db.Text
+  art             String             @default("flow")
+  position        Int                @default(0)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  course          Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons         Lesson[]
+  assessments     Assessment[]
+  courseVersion   Int                @default(1) @map("course_version")
+  segments        ModuleSegment[]
+  sectionQuizzes  SectionQuiz[]
+
+  @@unique([courseId, courseVersion, moduleNumber])
+  @@map("modules")
+}
+
+enum LessonKind {
+  VIDEO
+  AUDIO
+  READING
+  QUIZ
+  ASSIGNMENT
+}
+
+model Lesson {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  moduleId        String @db.Uuid
+  title           String
+  subtitle        String?            @default("")
+  lessonNumber    String             @default("1.1")
+  kind            LessonKind         @default(VIDEO)
+  durationMinutes Int                @default(15)
+  durationLabel   String             @default("15 min")
+  about           String?            @db.Text
+  objectivesJson  Json?              // Array of strings
+  topicsJson      Json?              // Array of strings
+  articleJson     Json?              // Array of article blocks
+  transcriptJson  Json?              // Array of transcript lines
+  videoUrl        String?
+  mediaFileId     String?
+  position        Int                @default(0)
+  isPreview       Boolean            @default(false)
+  externalRef     String?            @map("external_ref") @db.VarChar(160) // id of the lesson on the website
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  module          CourseModule       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  materials       LearningMaterial[]
+  progress        LessonProgress[]
+  assessments     Assessment[]
+
+  @@map("lessons")
+}
+
+enum MaterialFormat {
+  PDF
+  ZIP
+  DOCX
+  PY
+  LINK
+}
+
+model LearningMaterial {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId        String? @db.Uuid
+  lessonId        String? @db.Uuid
+  name            String
+  format          MaterialFormat @default(PDF)
+  fileUrl         String
+  fileSize        Int?
+  position        Int            @default(0)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  course          Course?        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lesson          Lesson?        @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@map("learning_materials")
+}
+
+// =========================================================
+// 4. ENROLLMENTS & LEARNING PROGRESS
+// =========================================================
+
+enum EnrollmentStatus {
+  NOT_STARTED      @map("not_started")
+  IN_PROGRESS      @map("in_progress")
+  PENDING_GRADING  @map("pending_grading")
+  COMPLETED        @map("completed")
+  EXPIRED          @map("expired")
+  DROPPED          @map("dropped")
+  PENDING_APPROVAL @map("pending_approval")
+
+  @@map("enrollment_status")
+}
+
+enum EnrollmentSource {
+  ROLE_AUTO      @map("role_auto")
+  ADMIN_ASSIGNED @map("admin_assigned")
+  SELF_ELECTIVE  @map("self_elective")
+
+  @@map("enrollment_source")
+}
+
+model Enrollment {
+
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String           @map("tenant_id") @db.Uuid
+  userId           String           @map("user_id") @db.Uuid
+  courseId         String           @map("course_id") @db.Uuid
+  courseVersion    Int              @default(1) @map("course_version")
+  cycle            Int              @default(1)
+  assignmentSource EnrollmentSource @default(SELF_ELECTIVE) @map("assignment_source")
+  isMandatory      Boolean          @default(false) @map("is_mandatory")
+  status           EnrollmentStatus @default(NOT_STARTED)
+  progressPercent  Float            @default(0) @map("progress_pct")
+  enrolledAt       DateTime         @default(now()) @map("enrolled_at") @db.Timestamptz(6)
+  dueAt            DateTime?        @map("due_at") @db.Timestamptz(6)
+  completedAt      DateTime?        @map("completed_at") @db.Timestamptz(6)
+  expiresAt        DateTime?        @map("expires_at") @db.Timestamptz(6)
+  lastAccessedAt   DateTime?        @default(now()) @map("last_accessed_at") @db.Timestamptz(6)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course           Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lessonProgress   LessonProgress[]
+  certificates     Certificate[]
+  submissions      AssignmentSubmission[]
+
+  @@unique([userId, courseId, courseVersion, cycle], name: "uq_active_enrollment")
+  @@index([organizationId, userId, isMandatory, status], name: "idx_enrollments_dashboard")
+  @@map("user_enrollments")
+}
+
+model LessonProgress {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  enrollmentId      String @db.Uuid
+  userId            String @db.Uuid
+  courseId          String
+  lessonId          String @db.Uuid
+  isCompleted       Boolean    @default(true)
+  timeSpentSeconds  Int        @default(0)
+  lastPositionSec   Int        @default(0)
+  completedAt       DateTime?  @default(now())
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  enrollment        Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  user              User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson            Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId, lessonId])
+  @@index([enrollmentId])
+  @@map("lesson_progress")
+}
+
+// =========================================================
+// 5. ASSESSMENTS, QUIZZES, QUESTIONS & ASSIGNMENTS
+// =========================================================
+
+enum AssessmentKind {
+  QUIZ
+  EXAM
+  ASSIGNMENT
+}
+
+model Assessment {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId          String? @db.Uuid
+  moduleId          String? @db.Uuid
+  lessonId          String? @db.Uuid
+  title             String
+  description       String?            @db.Text
+  instructions      String?            @db.Text
+  kind              AssessmentKind     @default(QUIZ)
+  timeLimitMinutes  Int?               @default(30)
+  passingPercent    Int                @default(70)
+  maxAttempts       Int                @default(3)
+  totalPoints       Int                @default(100)
+  isPublished       Boolean            @default(true)
+  dueDate           DateTime?
+  rubricJson        Json?              // Rubric criteria
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  course            Course?            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  module            CourseModule?      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  lesson            Lesson?            @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  questions         Question[]
+  attempts          AssessmentAttempt[]
+  submissions       AssignmentSubmission[]
+
+  @@map("assessments")
+}
+
+enum QuestionType {
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  TEXT
+}
+
+model Question {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId    String @db.Uuid
+  prompt          String         @db.Text
+  questionType    QuestionType   @default(SINGLE_CHOICE)
+  points          Int            @default(10)
+  position        Int            @default(0)
+  explanation     String?        @db.Text
+  topic           String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  assessment      Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  options         AnswerOption[]
+
+  @@map("questions")
+}
+
+model AnswerOption {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  questionId  String @db.Uuid
+  text        String   @db.Text
+  isCorrect   Boolean  @default(false)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@map("answer_options")
+}
+
+model AssessmentAttempt {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId      String @db.Uuid
+  userId            String @db.Uuid
+  startedAt         DateTime   @default(now())
+  submittedAt       DateTime?
+  score             Int        @default(0)
+  totalPoints       Int        @default(0)
+  percent           Int        @default(0)
+  isPassed          Boolean    @default(false)
+  isTimedOut        Boolean    @default(false)
+  timeSpentSeconds  Int        @default(0)
+  answersJson       Json       // Submitted answers
+  flaggedJson       Json?      // Flagged question indices
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  assessment        Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  user              User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([assessmentId, userId])
+  @@map("assessment_attempts")
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  GRADED
+  RETURNED
+}
+
+model AssignmentSubmission {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId    String @db.Uuid
+  userId          String @db.Uuid
+  courseId        String
+  enrollmentId    String? @db.Uuid
+  fileName        String?
+  fileSize        Int?
+  fileUrl         String?
+  textBody        String?          @db.Text
+  comment         String?          @db.Text
+  score           Int?
+  feedback        String?          @db.Text
+  status          SubmissionStatus @default(SUBMITTED)
+  gradedById      String?
+  gradedAt        DateTime?
+  submittedAt     DateTime         @default(now())
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  assessment      Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enrollment      Enrollment?      @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+
+  @@index([assessmentId, userId])
+  @@map("assignment_submissions")
+}
+
+// =========================================================
+// 6. CERTIFICATES
+// =========================================================
+
+model Certificate {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  certificateCode String       @unique
+  userId          String @db.Uuid
+  courseId        String @db.Uuid
+  enrollmentId    String @db.Uuid
+  organizationId  String       @map("tenant_id") @db.Uuid
+  recipientName   String
+  courseTitle     String
+  issueDate       DateTime     @default(now())
+  completionDate  DateTime     @default(now())
+  verificationUrl String
+  pdfFileUrl      String?
+  isValid         Boolean      @default(true)
+  metadataJson    Json?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course          Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  enrollment      Enrollment   @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  courseVersion    Int       @default(1) @map("course_version")
+  cycle            Int       @default(1)
+  finalScore       Float?    @map("final_score")
+  verificationHash String    @default("") @map("verification_hash") @db.Char(64)
+  openBadgeJsonld  Json      @default("{}") @map("open_badge_jsonld")
+  status           String    @default("active") @db.VarChar(20) // active | expired | revoked
+  recertNotifiedAt DateTime? @map("recert_notified_at") @db.Timestamptz(6)
+  recertStage      Int       @default(0) @map("recert_stage") // last reminder sent: 30, 14 or 7 days
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(6)
+
+  @@unique([enrollmentId], name: "uq_certificate_enrollment")
+  @@index([userId])
+  @@index([courseId])
+  @@index([status, expiresAt])
+  @@map("certificates")
+}
+
+// =========================================================
+// 7. NOTIFICATIONS & REALTIME
+// =========================================================
+
+enum NotificationCategory {
+  COURSE
+  ASSIGNMENT
+  QUIZ
+  SYSTEM
+  ANNOUNCEMENT
+  SECURITY
+}
+
+model Notification {
+  id                String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title             String
+  body              String               @db.Text
+  detailedMessage   String?              @db.Text
+  category          NotificationCategory @default(SYSTEM)
+  topic             String               @default("general")
+  icon              String               @default("bell")
+  actionUrl         String?
+  actionLabel       String?
+  targetRole        String               @default("all") // all, learner, trainer, org_admin, platform_admin
+  targetTenantId    String               @default("all") // all, or organizationId
+  targetUserId      String?              // specific user, or null for broadcast
+  isBroadcast       Boolean              @default(false)
+  metadataJson      Json?
+  createdAt         DateTime             @default(now())
+
+  userStates        UserNotificationState[]
+
+  @@index([targetRole, targetTenantId, targetUserId])
+  @@map("notifications")
+}
+
+model UserNotificationState {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String @db.Uuid
+  notificationId  String @db.Uuid
+  isRead          Boolean      @default(false)
+  isArchived      Boolean      @default(false)
+  isDeleted       Boolean      @default(false)
+  readAt          DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notification    Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, notificationId])
+  @@map("user_notification_states")
+}
+
+model NotificationPreference {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String @db.Uuid
+  preferenceKey   String   // e.g. "email_course_updates", "in_app_assignments"
+  isEnabled       Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, preferenceKey])
+  @@map("notification_preferences")
+}
+
+// =========================================================
+// 8. CHAT, MESSAGING & CONVERSATIONS
+// =========================================================
+
+enum ConversationType {
+  DIRECT
+  COURSE_THREAD
+  SUPPORT
+  GROUP
+}
+
+model Conversation {
+  id              String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String?
+  courseId        String?
+  type            ConversationType          @default(DIRECT)
+  title           String?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+
+  participants    ConversationParticipant[]
+  messages        Message[]
+
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId  String @db.Uuid
+  userId          String @db.Uuid
+  lastReadAt      DateTime?
+  isMuted         Boolean      @default(false)
+  joinedAt        DateTime     @default(now())
+
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId  String @db.Uuid
+  senderId        String @db.Uuid
+  body            String       @db.Text
+  fileUrl         String?
+  fileName        String?
+  fileSize        Int?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender          User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// =========================================================
+// 9. FILE ASSETS (S3 STORAGE)
+// =========================================================
+
+model FileAsset {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  originalName    String
+  mimeType        String
+  sizeBytes       Int
+  storageKey      String        @unique
+  bucket          String
+  publicUrl       String?
+  isPrivate       Boolean       @default(false)
+  uploadedById    String @db.Uuid
+  organizationId  String? @db.Uuid
+  folder          String        @default("uploads")
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  uploadedBy      User          @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([uploadedById])
+  @@index([organizationId])
+  @@map("file_assets")
+}
+
+// =========================================================
+// 10. META / FACEBOOK INTEGRATION & WEBHOOKS
+// =========================================================
+
+model MetaIntegration {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String?      @unique @db.Uuid
+  pageId            String       @unique
+  pageName          String
+  accessToken       String       @db.Text
+  tokenExpiresAt    DateTime?
+  isActive          Boolean      @default(true)
+  webhookSubscribed Boolean      @default(true)
+  metadataJson      Json?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  organization      Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@map("meta_integrations")
+}
+
+enum WebhookStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+model MetaWebhookEvent {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId         String        @unique // Deduplication ID from Meta
+  objectType      String        // e.g. "page"
+  entryId         String        // Page ID or account ID
+  payloadJson     Json
+  status          WebhookStatus @default(PENDING)
+  errorMessage    String?       @db.Text
+  attempts        Int           @default(0)
+  processedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@map("meta_webhook_events")
+}
+
+// =========================================================
+// 11. AUDIT LOGS
+// =========================================================
+
+model AuditLog {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String? @db.Uuid
+  organizationId  String? @db.Uuid
+  action          String        // e.g. "user.login", "course.publish", "role.update"
+  resource        String        // e.g. "courses", "users", "organizations"
+  resourceId      String?
+  ipAddress       String?
+  userAgent       String?
+  changesJson     Json?
+  createdAt       DateTime      @default(now())
+
+  user            User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+// =========================================================
+// LEARNING RECORDS FOR COURSES THE WEB APP OWNS
+// Courses, modules and lessons are named by the web catalogue's ids
+// (courseRef, moduleRef, lessonRef) until the catalogue moves into this database.
+// =========================================================
+
+enum CompletionSource {
+  WATCHED
+  MARKED
+  QUIZ
+  IMPORTED
+}
+
+model LearnerLessonRecord {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String @db.Uuid
+  courseRef    String            @db.VarChar(120)
+  moduleRef    String            @default("") @db.VarChar(120)
+  lessonRef    String            @db.VarChar(120)
+  watchedSec   Float             @default(0) // furthest verified position of a video or audio lesson
+  durationSec  Int               @default(0)
+  completedAt  DateTime?
+  completedVia CompletionSource?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseRef, lessonRef])
+  @@map("learner_lesson_records")
+}
+
+// One live player per learner: opening another replaces it.
+model LessonPlaybackSession {
+  userId       String   @id @db.Uuid
+  sessionId    String   @db.VarChar(64)
+  courseRef    String   @db.VarChar(120)
+  moduleRef    String   @db.VarChar(120)
+  lessonRef    String   @db.VarChar(120)
+  durationSec  Int
+  allowanceSec Float
+  updatedMs    BigInt
+  version      Int      @default(0)
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("lesson_playback_sessions")
+}
+
+model LessonPlaybackAuditLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String @db.Uuid
+  sessionId   String   @db.VarChar(64)
+  courseRef   String   @db.VarChar(120)
+  lessonRef   String   @db.VarChar(120)
+  issue       String
+  claimedSec  Float
+  creditedSec Float
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("lesson_playback_audit_logs")
+}
+
+
+// =========================================================
+// PROPOSAL §6: job roles, auto-enrolment, media, segments, progress, quizzes
+// Every table here carries tenant_id and has Row-Level Security forced (see migrations).
+// =========================================================
+
+model JobRole {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  departmentId String?  @map("department_id") @db.Uuid
+  code         String   @db.VarChar(64)
+  title        String   @db.VarChar(150)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant      Organization           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department  Department?            @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  users       UserJobRole[]
+  assignments RoleModuleAssignment[]
+
+  @@unique([tenantId, code], name: "uq_tenant_job_role_code")
+  @@map("job_roles")
+}
+
+model UserJobRole {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  jobRoleId  String   @map("job_role_id") @db.Uuid
+  isPrimary  Boolean  @default(true) @map("is_primary")
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobRole JobRole @relation(fields: [jobRoleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, jobRoleId], name: "uq_user_job_role")
+  @@map("user_job_roles")
+}
+
+model RoleModuleAssignment {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId             String   @map("tenant_id") @db.Uuid
+  jobRoleId            String?  @map("job_role_id") @db.Uuid
+  departmentId         String?  @map("department_id") @db.Uuid
+  courseId             String   @map("course_id") @db.Uuid
+  isMandatory          Boolean  @default(true) @map("is_mandatory")
+  dueDays              Int?     @map("due_days")
+  recertIntervalMonths Int?     @map("recert_interval_months")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  jobRole    JobRole?    @relation(fields: [jobRoleId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  course     Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, jobRoleId])
+  @@map("role_module_assignments")
+}
+
+enum MediaAssetType {
+  VIDEO @map("video")
+  PDF   @map("pdf")
+  DOCX  @map("docx")
+  PPTX  @map("pptx")
+
+  @@map("media_asset_type")
+}
+
+enum MediaProcessingStatus {
+  UPLOADING  @map("uploading")
+  QUEUED     @map("queued")
+  PROCESSING @map("processing")
+  READY      @map("ready")
+  FAILED     @map("failed")
+
+  @@map("media_processing_status")
+}
+
+model MediaAsset {
+  id               String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String                @map("tenant_id") @db.Uuid
+  uploadedBy       String?               @map("uploaded_by") @db.Uuid
+  assetType        MediaAssetType        @map("asset_type")
+  originalFilename String                @map("original_filename") @db.VarChar(255)
+  mimeType         String                @map("mime_type") @db.VarChar(120)
+  fileSizeBytes    BigInt                @map("file_size_bytes")
+  rawS3Key         String                @map("raw_s3_key")
+  hlsManifestUrl   String?               @map("hls_manifest_url")
+  audioKey         String?               @map("audio_key") // standalone 64 kbps AAC for video
+  waveformPeaksKey String?               @map("waveform_peaks_key")
+  thumbnailVttKey  String?               @map("thumbnail_vtt_key")
+  totalDurationSec Float                 @default(0) @map("total_duration_sec")
+  pageCount        Int                   @default(0) @map("page_count")
+  processingStatus MediaProcessingStatus @default(UPLOADING) @map("processing_status")
+  processingError  String?               @map("processing_error")
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Organization    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  segments ModuleSegment[]
+  slides   DocumentSlide[]
+
+  @@index([tenantId, createdAt])
+  @@map("media_assets")
+}
+
+enum SegmentType {
+  VIDEO_SLICE     @map("video_slice")
+  DOC_SLIDE_GROUP @map("doc_slide_group")
+
+  @@map("segment_type")
+}
+
+model ModuleSegment {
+  id                     String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId               String      @map("tenant_id") @db.Uuid
+  moduleId               String      @map("module_id") @db.Uuid
+  mediaAssetId           String      @map("media_asset_id") @db.Uuid
+  title                  String      @db.VarChar(255)
+  learningObjective      String?     @map("learning_objective")
+  sortOrder              Int         @default(0) @map("sort_order")
+  segmentType            SegmentType @map("segment_type")
+  startSec               Float       @default(0) @map("start_sec")
+  endSec                 Float       @default(0) @map("end_sec")
+  slideStartPage         Int?        @map("slide_start_page")
+  slideEndPage           Int?        @map("slide_end_page")
+  effectiveDurationSec   Float       @map("effective_duration_sec")
+  minDwellOverrideSec    Float?      @map("min_dwell_override_sec")
+  minWatchPct            Int         @default(90) @map("min_watch_pct")
+  maxPlaybackRate        Float       @default(1.0) @map("max_playback_rate")
+  allowSeekAfterComplete Boolean     @default(true) @map("allow_seek_after_complete")
+  requireTabFocus        Boolean     @default(true) @map("require_tab_focus")
+  idleCheckIntervalSec   Int?        @default(900) @map("idle_check_interval_sec")
+  isSequential           Boolean     @default(true) @map("is_sequential")
+  createdAt              DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  module    CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  asset     MediaAsset        @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
+  slides    DocumentSlide[]
+  progress  SegmentProgress[]
+  quiz      SectionQuiz?
+  playbackSessions PlaybackSession[]
+
+  @@index([tenantId, moduleId, sortOrder], name: "idx_module_segments_order")
+  @@map("module_segments")
+}
+
+enum VoiceoverMode {
+  RECORDED @map("recorded")
+  UPLOADED @map("uploaded")
+  AI_TTS   @map("ai_tts")
+
+  @@map("voiceover_mode")
+}
+
+model DocumentSlide {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  mediaAssetId     String         @map("media_asset_id") @db.Uuid
+  segmentId        String?        @map("segment_id") @db.Uuid
+  pageNumber       Int            @map("page_number")
+  imageS3Key       String         @map("image_s3_key")
+  extractedText    String?        @map("extracted_text")
+  narrationScript  String?        @map("narration_script")
+  voiceoverMode    VoiceoverMode? @map("voiceover_mode")
+  ttsVoiceId       String?        @map("tts_voice_id") @db.VarChar(100)
+  audioS3Key       String?        @map("audio_s3_key")
+  audioDurationSec Float          @default(0) @map("audio_duration_sec")
+  captionVttKey    String?        @map("caption_vtt_key")
+  minDwellSec      Float          @default(0) @map("min_dwell_sec")
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  asset   MediaAsset     @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  segment ModuleSegment? @relation(fields: [segmentId], references: [id], onDelete: SetNull)
+
+  @@unique([mediaAssetId, pageNumber], name: "uq_asset_page")
+  @@index([segmentId, pageNumber], name: "idx_doc_slides_segment")
+  @@map("document_slides")
+}
+
+enum SegmentProgressStatus {
+  LOCKED                         @map("locked")
+  AVAILABLE                      @map("available")
+  IN_PROGRESS                    @map("in_progress")
+  MEDIA_COMPLETE                 @map("media_complete")
+  QUIZ_IN_PROGRESS               @map("quiz_in_progress")
+  PENDING_MANUAL_GRADING         @map("pending_manual_grading")
+  COMPLETED_PENDING_FINAL_REVIEW @map("completed_pending_final_review")
+  FAILED_REMEDIATION             @map("failed_remediation")
+  COMPLETED                      @map("completed")
+
+  @@map("segment_progress_status")
+}
+
+model SegmentProgress {
+  id                       String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId                 String                @map("tenant_id") @db.Uuid
+  userId                   String                @map("user_id") @db.Uuid
+  segmentId                String                @map("segment_id") @db.Uuid
+  cycle                    Int                   @default(1)
+  status                   SegmentProgressStatus @default(AVAILABLE)
+  maxWatchedSec            Float                 @default(0) @map("max_watched_sec")
+  watchedRanges            Json                  @default("[]") @map("watched_ranges")
+  uniqueWatchedSec         Float                 @default(0) @map("unique_watched_sec")
+  coveragePct              Float                 @default(0) @map("coverage_pct")
+  lastPositionSec          Float                 @default(0) @map("last_position_sec")
+  lastSlidePage            Int?                  @default(1) @map("last_slide_page")
+  scrolledPages            Json                  @default("[]") @map("scrolled_pages") // pages whose transcript was read to the end
+  lastSeq                  BigInt                @default(0) @map("last_seq")
+  lastServerHeartbeatAt    DateTime?             @map("last_server_heartbeat_at") @db.Timestamptz(6)
+  integrityViolationsCount Int                   @default(0) @map("integrity_violations_count")
+  firstCompletedAt         DateTime?             @map("first_completed_at") @db.Timestamptz(6)
+  updatedAt                DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  segment ModuleSegment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, segmentId, cycle], name: "uq_user_segment_progress")
+  @@index([tenantId, userId, status], name: "idx_segment_progress_user")
+  @@map("segment_progress")
+}
+
+// §4.2: one live player per learner; it also holds the wall-clock allowance that caps progress
+model PlaybackSession {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  sessionId    String   @map("session_id") @db.Uuid
+  segmentId    String   @map("segment_id") @db.Uuid
+  allowanceSec Float    @default(0) @map("allowance_sec")
+  updatedAt    DateTime @map("updated_at") @db.Timestamptz(6)
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  segment ModuleSegment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, userId])
+  @@map("playback_sessions")
+}
+
+model PlaybackAuditLog {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  segmentId     String    @map("segment_id") @db.Uuid
+  playSessionId String    @map("play_session_id") @db.Uuid
+  eventType     String    @map("event_type") @db.VarChar(64)
+  clientTs      DateTime? @map("client_ts") @db.Timestamptz(6)
+  serverTs      DateTime  @default(now()) @map("server_ts") @db.Timestamptz(6)
+  payloadJson   Json      @default("{}") @map("payload_json")
+  ipAddress     String?   @map("ip_address") @db.Inet
+
+  @@index([tenantId, userId, segmentId, serverTs(sort: Desc)], name: "idx_playback_audit_lookup")
+  @@map("playback_audit_logs")
+}
+
+enum WrittenGatePolicy {
+  BLOCK_UNTIL_GRADED        @map("block_until_graded")
+  DEFER_TO_CERTIFICATE_GATE @map("defer_to_certificate_gate")
+
+  @@map("written_gate_policy")
+}
+
+enum QuizRemediationMode {
+  NONE                    @map("none")
+  REWATCH_SEGMENT_ON_FAIL @map("rewatch_segment_on_fail")
+
+  @@map("quiz_remediation_mode")
+}
+
+model SectionQuiz {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String              @map("tenant_id") @db.Uuid
+  moduleId          String              @map("module_id") @db.Uuid
+  segmentId         String?             @unique @map("segment_id") @db.Uuid // null = module final exam
+  title             String              @db.VarChar(255)
+  passThresholdPct  Float               @default(70) @map("pass_threshold_pct")
+  maxAttempts       Int                 @default(3) @map("max_attempts")
+  retryCooldownMin  Int                 @default(5) @map("retry_cooldown_min")
+  timeLimitSec      Int?                @map("time_limit_sec")
+  isBlockingGate    Boolean             @default(true) @map("is_blocking_gate")
+  writtenGatePolicy WrittenGatePolicy   @default(DEFER_TO_CERTIFICATE_GATE) @map("written_gate_policy")
+  remediationMode   QuizRemediationMode @default(NONE) @map("remediation_mode")
+  questionsToSample Int?                @map("questions_to_sample")
+  shuffleQuestions  Boolean             @default(true) @map("shuffle_questions")
+  shuffleOptions    Boolean             @default(true) @map("shuffle_options")
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  module    CourseModule   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  segment   ModuleSegment? @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  questions QuizQuestion[]
+  attempts  QuizAttempt[]
+
+  @@map("section_quizzes")
+}
+
+enum QuizQuestionType {
+  MCQ_SINGLE          @map("mcq_single")
+  MCQ_MULTI           @map("mcq_multi")
+  TRUE_FALSE          @map("true_false")
+  SHORT_ANSWER        @map("short_answer")
+  FILL_IN_BLANK       @map("fill_in_blank")
+  MATCHING_ORDERING   @map("matching_ordering")
+  WRITTEN_DESCRIPTIVE @map("written_descriptive")
+
+  @@map("quiz_question_type")
+}
+
+model QuizQuestion {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId           String           @map("tenant_id") @db.Uuid
+  quizId             String           @map("quiz_id") @db.Uuid
+  questionType       QuizQuestionType @map("question_type")
+  prompt             String
+  mediaAttachmentUrl String?          @map("media_attachment_url")
+  optionsJson        Json?            @map("options_json")
+  answerKeyJson      Json?            @map("answer_key_json") // never returned by learner APIs
+  rubricJson         Json?            @map("rubric_json")
+  explanation        String?
+  points             Float            @default(1)
+  sortOrder          Int              @default(0) @map("sort_order")
+
+  quiz      SectionQuiz    @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  responses QuizResponse[]
+
+  @@map("quiz_questions")
+}
+
+enum AttemptStatus {
+  IN_PROGRESS               @map("in_progress")
+  SUBMITTED_PENDING_GRADING @map("submitted_pending_grading")
+  GRADED                    @map("graded")
+
+  @@map("attempt_status")
+}
+
+model QuizAttempt {
+  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId            String        @map("tenant_id") @db.Uuid
+  quizId              String        @map("quiz_id") @db.Uuid
+  userId              String        @map("user_id") @db.Uuid
+  cycle               Int           @default(1)
+  attemptNumber       Int           @map("attempt_number")
+  status              AttemptStatus @default(IN_PROGRESS)
+  sampledQuestionIds  String[]      @map("sampled_question_ids") @db.Uuid
+  autoScore           Float         @default(0) @map("auto_score")
+  manualScore         Float         @default(0) @map("manual_score")
+  totalPossibleScore  Float         @map("total_possible_score")
+  percentageScore     Float?        @map("percentage_score")
+  isPassed            Boolean?      @map("is_passed")
+  integrityFlags      Json          @default("[]") @map("integrity_flags")
+  startedAt           DateTime      @default(now()) @map("started_at") @db.Timestamptz(6)
+  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(6)
+  submittedAt         DateTime?     @map("submitted_at") @db.Timestamptz(6)
+  gradedAt            DateTime?     @map("graded_at") @db.Timestamptz(6)
+
+  quiz      SectionQuiz    @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  responses QuizResponse[]
+
+  @@unique([quizId, userId, cycle, attemptNumber], name: "uq_user_quiz_attempt")
+  @@map("quiz_attempts")
+}
+
+enum ResponseGradingStatus {
+  AUTO_GRADED        @map("auto_graded")
+  PENDING            @map("pending")
+  GRADED             @map("graded")
+  REVISION_REQUESTED @map("revision_requested")
+
+  @@map("response_grading_status")
+}
+
+model QuizResponse {
+  id               String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String                @map("tenant_id") @db.Uuid
+  attemptId        String                @map("attempt_id") @db.Uuid
+  questionId       String                @map("question_id") @db.Uuid
+  responseJson     Json                  @map("response_json")
+  attachmentS3Key  String?               @map("attachment_s3_key")
+  isCorrect        Boolean?              @map("is_correct")
+  pointsAwarded    Float                 @default(0) @map("points_awarded")
+  gradingStatus    ResponseGradingStatus @default(PENDING) @map("grading_status")
+  rubricScoresJson Json?                 @map("rubric_scores_json")
+  graderId         String?               @map("grader_id") @db.Uuid
+  graderFeedback   String?               @map("grader_feedback")
+  gradedAt         DateTime?             @map("graded_at") @db.Timestamptz(6)
+  slaAlertedAt     DateTime?             @map("sla_alerted_at") @db.Timestamptz(6)
+
+  attempt  QuizAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionId], name: "uq_attempt_question")
+  @@map("quiz_responses")
+}
+
+// Offline playback (§8.5): a key per device signs the watch intervals it records
+model OfflineDevice {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  deviceId  String   @map("device_id") @db.VarChar(120)
+  secret    String   @db.VarChar(128)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  batches OfflineSyncBatch[]
+
+  @@unique([userId, deviceId])
+  @@map("offline_devices")
+}
+
+model OfflineSyncBatch {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  deviceRef String   @map("device_ref") @db.Uuid
+  batchId   String   @map("batch_id") @db.VarChar(64)
+  result    Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  device OfflineDevice @relation(fields: [deviceRef], references: [id], onDelete: Cascade)
+
+  @@unique([deviceRef, batchId])
+  @@map("offline_sync_batches")
+}
+
+// =========================================================
+// 12. PHONE APP DATA (PostgreSQL is the source of truth; the phone keeps a cache)
+// =========================================================
+
+/// One person's saved item from the phone app (bookmark, progress, download, settings and so on).
+/// Row-Level Security keeps every row inside its owner: SET LOCAL app.current_user_id.
+model UserRecord {
+  userId     String   @map("user_id") @db.Uuid
+  collection String   @db.VarChar(40)
+  recordId   String   @map("record_id") @db.VarChar(120)
+  data       Json
+  deleted    Boolean  @default(false)
+  /// The phone's clock when the change was made; an older change never overwrites a newer one.
+  clientAt   DateTime @map("client_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, collection, recordId])
+  @@index([userId, updatedAt])
+  @@map("user_records")
+}
+
+/// A question or announcement in an organization's community. Tenant-scoped like every other tenant table.
+model CommunityPost {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  authorId    String   @map("author_id") @db.Uuid
+  authorName  String   @map("author_name") @db.VarChar(150)
+  type        String   @default("question") @db.VarChar(20)
+  title       String   @db.VarChar(200)
+  body        String   @db.Text
+  tags        String[] @default([])
+  courseId    String?  @map("course_id") @db.VarChar(120)
+  isAnswered  Boolean  @default(false) @map("is_answered")
+  likedBy     String[] @default([]) @map("liked_by")
+  replyCount  Int      @default(0) @map("reply_count")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Organization @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("community_posts")
+}

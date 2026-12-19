@@ -1,0 +1,10 @@
+# Design reference screenshots (kept local)
+/Mobile App/*.png
+
+# IDE & Editor folders
+**/.claude/
+**/.idea/
+**/.vscode/
+**/*.suo
+**/*.user
+**/.vs/

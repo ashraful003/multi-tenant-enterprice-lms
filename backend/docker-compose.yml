@@ -1,0 +1,130 @@
+version: '3.8'
+
+services:
+  # 1. NestJS Main API Service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: proshikhon-api
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      - NODE_ENV=production
+      - PORT=4000
+      - DATABASE_URL=mysql://proshikhon_user:proshikhon_secret@mysql:3306/proshikhon_lms
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - STORAGE_ENDPOINT=http://minio:9000
+      - STORAGE_ACCESS_KEY=minioadmin
+      - STORAGE_SECRET_KEY=minioadmin
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - proshikhon-network
+
+  # 2. BullMQ Dedicated Background Worker Service
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: proshikhon-worker
+    restart: unless-stopped
+    command: ["node", "dist/src/main.js"]
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=mysql://proshikhon_user:proshikhon_secret@mysql:3306/proshikhon_lms
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - STORAGE_ENDPOINT=http://minio:9000
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - proshikhon-network
+
+  # 3. MySQL 8.0 Relational Database
+  mysql:
+    image: mysql:8.0
+    container_name: proshikhon-mysql
+    restart: unless-stopped
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: root_master_password
+      MYSQL_DATABASE: proshikhon_lms
+      MYSQL_USER: proshikhon_user
+      MYSQL_PASSWORD: proshikhon_secret
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - proshikhon-network
+
+  # 4. Redis Cache & BullMQ Queue Store
+  redis:
+    image: redis:7-alpine
+    container_name: proshikhon-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - proshikhon-network
+
+  # 5. MinIO S3-Compatible Storage
+  minio:
+    image: minio/minio:latest
+    container_name: proshikhon-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - proshikhon-network
+
+  # 6. Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: proshikhon-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+    networks:
+      - proshikhon-network
+
+volumes:
+  mysql_data:
+  redis_data:
+  minio_data:
+
+networks:
+  proshikhon-network:
+    driver: bridge

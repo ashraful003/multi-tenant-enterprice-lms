@@ -1,0 +1,151 @@
+@import url('https://fonts.googleapis.com/css2?family=Alex+Brush&family=Allura&family=Cinzel:wght@600;700;800;900&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=Herr+Von+Muellerhoff&family=MonteCarlo&family=Mr+De+Haviland&family=Parisienne&family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600&family=Sacramento&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --sidebar-width: 260px;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background-color: #f4f6fb;
+  color: #0f1b3d;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+*::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Professional Official Signature Font Classes */
+.font-signature-executive {
+  font-family: 'Mr De Haviland', 'Alex Brush', 'Allura', 'Great Vibes', 'Segoe Script', 'Brush Script MT', cursive;
+}
+
+.font-signature-dehaviland {
+  font-family: 'Mr De Haviland', 'Alex Brush', 'Great Vibes', cursive;
+}
+
+.font-signature-alex {
+  font-family: 'Alex Brush', 'Great Vibes', 'Segoe Script', 'Brush Script MT', cursive;
+}
+
+.font-signature-greatvibes {
+  font-family: 'Great Vibes', 'Alex Brush', 'Segoe Script', 'Brush Script MT', cursive;
+}
+
+.font-signature-allura {
+  font-family: 'Allura', 'Alex Brush', 'Segoe Script', 'Brush Script MT', cursive;
+}
+
+.font-signature-parisienne {
+  font-family: 'Parisienne', 'Great Vibes', 'Segoe Script', 'Brush Script MT', cursive;
+}
+
+.font-signature-montecarlo {
+  font-family: 'MonteCarlo', 'Great Vibes', 'Segoe Script', 'Brush Script MT', cursive;
+}
+
+/* Certificate Diploma Typography */
+.font-certificate-title {
+  font-family: 'Cinzel', 'Playfair Display', Georgia, Cambria, 'Times New Roman', serif;
+}
+
+.font-certificate-serif {
+  font-family: 'Playfair Display', 'Cormorant Garamond', Georgia, serif;
+}
+
+/* Custom Spacing Utilities */
+.w-26 {
+  width: 6.5rem;
+}
+
+.h-26 {
+  height: 6.5rem;
+}
+
+/* Single-Page Landscape Certificate Print Styles */
+@media print {
+  @page {
+    size: landscape;
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    height: 100% !important;
+    overflow: hidden !important;
+  }
+
+  /* Hide everything on the page */
+  body * {
+    visibility: hidden !important;
+  }
+
+  /* Exclusively display the certificate container and all its sub-elements */
+  #printable-certificate-container,
+  #printable-certificate-container * {
+    visibility: visible !important;
+  }
+
+  #printable-certificate-container {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 1cm !important;
+    background: #ffffff !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    z-index: 999999 !important;
+    page-break-before: avoid !important;
+    page-break-after: avoid !important;
+    page-break-inside: avoid !important;
+    break-before: avoid !important;
+    break-after: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  #printable-certificate-card {
+    width: 95vw !important;
+    max-width: 1060px !important;
+    aspect-ratio: 1.48 / 1 !important;
+    box-shadow: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+}
+
+
